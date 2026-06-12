@@ -4,21 +4,24 @@ const DEFAULT_ANNUAL_DEPRECIATION_RATE = 0.2;
 const DEFAULT_PROFIT_MARGIN = 0.3;
 const DEFAULT_RECOVERY_PERIOD_YEARS = 3;
 
+function safe(v: number, fallback: number = 0): number {
+  return isFinite(v) && !isNaN(v) ? v : fallback;
+}
+
 export function analyzeCosts(costInput: CostInput, dataScale: number = 1): CostAnalysisResult {
-  const storageCost = costInput.storageCost || 0;
-  const otherCosts = costInput.otherCosts || 0;
-  const annualDepreciationRate = costInput.annualDepreciationRate || DEFAULT_ANNUAL_DEPRECIATION_RATE;
+  const collection = safe(costInput.collectionCost || 0);
+  const processing = safe(costInput.processingCost || 0);
+  const maintenance = safe(costInput.maintenanceCost || 0);
+  const storageCost = safe(costInput.storageCost || 0);
+  const otherCosts = safe(costInput.otherCosts || 0);
+  const annualDepreciationRate = safe(costInput.annualDepreciationRate || DEFAULT_ANNUAL_DEPRECIATION_RATE, DEFAULT_ANNUAL_DEPRECIATION_RATE);
 
-  const totalInitialCost =
-    costInput.collectionCost +
-    costInput.processingCost +
-    storageCost +
-    otherCosts;
+  const totalInitialCost = collection + processing + storageCost + otherCosts;
 
-  const totalAnnualCost = costInput.maintenanceCost +
-    totalInitialCost * annualDepreciationRate;
+  const totalAnnualCost = maintenance + totalInitialCost * annualDepreciationRate;
 
-  const unitCost = dataScale > 0 ? totalAnnualCost / dataScale : totalAnnualCost;
+  const safeDataScale = safe(dataScale, 1);
+  const unitCost = safeDataScale > 0 ? totalAnnualCost / safeDataScale : totalAnnualCost;
 
   const costRecoveryPeriod = calculateCostRecoveryPeriod(
     totalInitialCost,
@@ -27,19 +30,19 @@ export function analyzeCosts(costInput: CostInput, dataScale: number = 1): CostA
   );
 
   const costBreakdown = {
-    collection: costInput.collectionCost,
-    processing: costInput.processingCost,
-    maintenance: costInput.maintenanceCost,
+    collection,
+    processing,
+    maintenance,
     storage: storageCost,
     other: otherCosts,
   };
 
   return {
-    totalInitialCost,
-    totalAnnualCost,
-    unitCost,
-    costRecoveryPeriod,
-    profitMargin: DEFAULT_PROFIT_MARGIN,
+    totalInitialCost: safe(totalInitialCost, 0),
+    totalAnnualCost: safe(totalAnnualCost, 0),
+    unitCost: safe(unitCost, 0),
+    costRecoveryPeriod: Math.max(1, safe(costRecoveryPeriod, DEFAULT_RECOVERY_PERIOD_YEARS)),
+    profitMargin: safe(DEFAULT_PROFIT_MARGIN, 0.3),
     costBreakdown,
   };
 }
@@ -49,28 +52,35 @@ function calculateCostRecoveryPeriod(
   annualCost: number,
   profitMargin: number
 ): number {
+  if (!isFinite(initialCost) || !isFinite(annualCost)) return DEFAULT_RECOVERY_PERIOD_YEARS;
+  if (initialCost <= 0 && annualCost <= 0) return DEFAULT_RECOVERY_PERIOD_YEARS;
   if (annualCost <= 0) return DEFAULT_RECOVERY_PERIOD_YEARS;
 
-  const annualRevenueNeeded = annualCost / (1 - profitMargin);
+  const margin = safe(profitMargin, DEFAULT_PROFIT_MARGIN);
+  const annualRevenueNeeded = annualCost / Math.max(0.01, 1 - margin);
   const annualProfit = annualRevenueNeeded - annualCost;
 
   if (annualProfit <= 0) return DEFAULT_RECOVERY_PERIOD_YEARS;
-
-  return Math.ceil(initialCost / annualProfit);
+  const result = Math.ceil(initialCost / annualProfit);
+  return Math.max(1, Math.min(result, 20));
 }
 
 export function calculateCostBasedPrice(
   costAnalysis: CostAnalysisResult,
   profitMargin?: number
 ): number {
-  const margin = profitMargin ?? costAnalysis.profitMargin;
-  return costAnalysis.totalAnnualCost / (1 - margin);
+  const annualCost = safe(costAnalysis?.totalAnnualCost || 0, 0);
+  if (annualCost <= 0) return 0;
+  const margin = safe(profitMargin ?? costAnalysis?.profitMargin ?? DEFAULT_PROFIT_MARGIN, DEFAULT_PROFIT_MARGIN);
+  const denominator = Math.max(0.01, 1 - margin);
+  return safe(annualCost / denominator, 0);
 }
 
 export function calculateMinimumPrice(costAnalysis: CostAnalysisResult): number {
-  const baseCost = costAnalysis.totalAnnualCost;
+  const baseCost = safe(costAnalysis?.totalAnnualCost || 0, 0);
+  if (baseCost <= 0) return 0;
   const variableCostRatio = 0.1;
-  return baseCost * (1 + variableCostRatio);
+  return safe(baseCost * (1 + variableCostRatio), 0);
 }
 
 export function getCostFactors(costInput: CostInput): { name: string; value: number; percentage: number }[] {

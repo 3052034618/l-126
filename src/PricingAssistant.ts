@@ -17,7 +17,7 @@ import type {
 } from './types';
 
 import { analyzeProductProfile } from './modules/productProfile';
-import { analyzeCosts, getCostFactors } from './modules/costAnalysis';
+import { analyzeCosts, getCostFactors, calculateMinimumPrice as calcMinPrice } from './modules/costAnalysis';
 import { analyzeMarket } from './modules/marketComparison';
 import {
   calculatePriceRange,
@@ -37,6 +37,27 @@ const DEFAULT_CONFIG: Required<PricingAssistantConfig> = {
   minDiscountRate: 0.3,
   maxDiscountRate: 0,
 };
+
+const DEFAULT_PROFILE: DataProductProfile = {
+  dataScale: 1000,
+  updateFrequency: 'monthly',
+  coverageRegion: 'local',
+  usageRestriction: 'unlimited',
+  qualityScore: 50,
+  authorizationPeriod: 365,
+};
+
+const DEFAULT_COST: CostInput = {
+  collectionCost: 0,
+  processingCost: 0,
+  maintenanceCost: 0,
+  storageCost: 0,
+  otherCosts: 0,
+};
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
 
 export class DataPricingAssistant {
   private config: Required<PricingAssistantConfig>;
@@ -63,77 +84,68 @@ export class DataPricingAssistant {
     return this;
   }
 
+  private getSafeProfile(): DataProductProfile {
+    return { ...DEFAULT_PROFILE, ...(this.profile || {}) };
+  }
+
+  private getSafeCost(): CostInput {
+    return { ...DEFAULT_COST, ...(this.costInput || {}) };
+  }
+
+  private getSafeMarket(): MarketComparison {
+    return this.marketComparison || { similarProductPrices: [] };
+  }
+
   analyzeProfile(): ProductProfileResult {
-    if (!this.profile) {
-      throw new Error('请先设置产品画像数据');
-    }
-    return analyzeProductProfile(this.profile);
+    return analyzeProductProfile(this.getSafeProfile());
   }
 
   analyzeCost(): CostAnalysisResult {
-    if (!this.costInput) {
-      throw new Error('请先设置成本数据');
-    }
-    const dataScale = this.profile?.dataScale || 1;
-    return analyzeCosts(this.costInput, dataScale);
+    const dataScale = this.getSafeProfile().dataScale || 1;
+    return analyzeCosts(this.getSafeCost(), dataScale);
   }
 
   analyzeMarket(): MarketAnalysisResult {
-    if (!this.marketComparison) {
-      throw new Error('请先设置市场比较数据');
-    }
     const profileResult = this.analyzeProfile();
-    return analyzeMarket(this.marketComparison, profileResult.profileScore);
+    return analyzeMarket(this.getSafeMarket(), profileResult.profileScore);
   }
 
   calculatePrice(): PriceRange {
     const profileResult = this.analyzeProfile();
     const costAnalysis = this.analyzeCost();
-    const marketComparison = this.marketComparison || { similarProductPrices: [] };
-    const marketAnalysis = this.marketComparison
-      ? analyzeMarket(marketComparison, profileResult.profileScore)
-      : {
-          competitorCount: 0,
-          marketPosition: 'midRange' as const,
-          priceCompetitiveness: 50,
-          avgSimilarityScore: 0,
-          topComparables: [],
-        };
-
+    const marketComparison = this.getSafeMarket();
+    const marketAnalysis = analyzeMarket(marketComparison, profileResult.profileScore);
     return calculatePriceRange(profileResult, costAnalysis, marketComparison, marketAnalysis);
   }
 
   getPricingFactors(): PricingFactor[] {
-    if (!this.profile) {
-      throw new Error('请先设置产品画像数据');
-    }
+    const profile = this.getSafeProfile();
     const profileResult = this.analyzeProfile();
     const costAnalysis = this.analyzeCost();
     const marketAnalysis = this.analyzeMarket();
-
-    return calculatePricingFactors(this.profile, profileResult, costAnalysis, marketAnalysis);
+    return calculatePricingFactors(profile, profileResult, costAnalysis, marketAnalysis);
   }
 
   getDiscountBoundaries(): DiscountBoundary[] {
     const priceRange = this.calculatePrice();
     const costAnalysis = this.analyzeCost();
-    const minimumPrice = costAnalysis.totalAnnualCost * 1.1;
-
-    return calculateDiscountBoundaries(priceRange.avg, minimumPrice);
+    const recommended = clamp(priceRange.avg, priceRange.min, priceRange.max);
+    const minimumPrice = calcMinPrice(costAnalysis);
+    return calculateDiscountBoundaries(recommended, minimumPrice);
   }
 
   getMinimumDealReminder(): MinimumDealReminder {
     const priceRange = this.calculatePrice();
     const costAnalysis = this.analyzeCost();
-
-    return calculateMinimumDealReminder(costAnalysis, priceRange.avg);
+    const recommended = clamp(priceRange.avg, priceRange.min, priceRange.max);
+    return calculateMinimumDealReminder(costAnalysis, recommended);
   }
 
   getAuthorizationPrices(): AuthorizationTypePrice[] {
     const priceRange = this.calculatePrice();
-    const authPeriod = this.profile?.authorizationPeriod || 365;
-
-    return calculateAuthorizationPrices(priceRange.avg, authPeriod);
+    const base = clamp(priceRange.avg, priceRange.min, priceRange.max);
+    const authPeriod = this.getSafeProfile().authorizationPeriod || 365;
+    return calculateAuthorizationPrices(base, authPeriod);
   }
 
   generateDescription(options?: GenerateDescriptionOptions): string {
@@ -142,38 +154,43 @@ export class DataPricingAssistant {
   }
 
   getMissingSensitiveItems(): MissingSensitiveItem[] {
-    const profile = this.profile || {
+    const profile = this.getSafeProfile();
+    const hasExplicitProfile = !!this.profile;
+    const costInput = this.getSafeCost();
+    const hasExplicitCost = !!this.costInput;
+    const marketComparison = this.getSafeMarket();
+    const hasExplicitMarket = !!this.marketComparison;
+
+    const checkProfile = hasExplicitProfile ? profile : {
       dataScale: 0,
-      updateFrequency: 'oneTime' as const,
-      coverageRegion: 'local' as const,
-      usageRestriction: 'unlimited' as const,
+      updateFrequency: undefined,
+      coverageRegion: undefined,
+      usageRestriction: undefined,
       qualityScore: 0,
       authorizationPeriod: 0,
-    };
-    const costInput = this.costInput || {
+    } as unknown as DataProductProfile;
+
+    const checkCost = hasExplicitCost ? costInput : {
       collectionCost: 0,
       processingCost: 0,
       maintenanceCost: 0,
     };
-    const marketComparison = this.marketComparison || { similarProductPrices: [] };
 
-    return detectMissingSensitiveItems(profile, costInput, marketComparison);
+    const checkMarket = hasExplicitMarket ? marketComparison : { similarProductPrices: [] };
+
+    return detectMissingSensitiveItems(
+      checkProfile,
+      checkCost as CostInput,
+      checkMarket
+    );
   }
 
   calculateAll(): PricingResult {
+    const profile = this.getSafeProfile();
     const profileResult = this.analyzeProfile();
     const costAnalysis = this.analyzeCost();
-
-    const marketComparison = this.marketComparison || { similarProductPrices: [] };
-    const marketAnalysis = this.marketComparison
-      ? analyzeMarket(marketComparison, profileResult.profileScore)
-      : {
-          competitorCount: 0,
-          marketPosition: 'midRange' as const,
-          priceCompetitiveness: 50,
-          avgSimilarityScore: 0,
-          topComparables: [],
-        };
+    const marketComparison = this.getSafeMarket();
+    const marketAnalysis = analyzeMarket(marketComparison, profileResult.profileScore);
 
     const suggestedPriceRange = calculatePriceRange(
       profileResult,
@@ -182,23 +199,35 @@ export class DataPricingAssistant {
       marketAnalysis
     );
 
-    const pricingFactors = this.profile
-      ? calculatePricingFactors(this.profile, profileResult, costAnalysis, marketAnalysis)
-      : [];
+    const pricingFactors = calculatePricingFactors(profile, profileResult, costAnalysis, marketAnalysis);
 
-    const minimumPrice = costAnalysis.totalAnnualCost * 1.1;
-    const discountBoundaries = calculateDiscountBoundaries(suggestedPriceRange.avg, minimumPrice);
+    const recommendedRaw = suggestedPriceRange.avg;
+    const recommended = clamp(recommendedRaw, suggestedPriceRange.min, suggestedPriceRange.max);
 
-    const minimumDealReminder = calculateMinimumDealReminder(costAnalysis, suggestedPriceRange.avg);
+    const minimumPrice = calcMinPrice(costAnalysis);
+    const discountBoundaries = calculateDiscountBoundaries(recommended, minimumPrice);
 
-    const authPeriod = this.profile?.authorizationPeriod || 365;
-    const authorizationPrices = calculateAuthorizationPrices(suggestedPriceRange.avg, authPeriod);
+    const minimumDealReminder = calculateMinimumDealReminder(costAnalysis, recommended);
+
+    const authPeriod = profile.authorizationPeriod || 365;
+    const authorizationPrices = calculateAuthorizationPrices(recommended, authPeriod);
 
     const missingSensitiveItems = this.getMissingSensitiveItems();
 
-    const tempResult = {
-      suggestedPriceRange,
-      recommendedPrice: suggestedPriceRange.median,
+    const finalRecommended = clamp(
+      suggestedPriceRange.median,
+      suggestedPriceRange.min,
+      suggestedPriceRange.max
+    );
+
+    const safeRange = {
+      ...suggestedPriceRange,
+      avg: clamp(suggestedPriceRange.avg, suggestedPriceRange.min, suggestedPriceRange.max),
+    };
+
+    const tempResult: PricingResult = {
+      suggestedPriceRange: safeRange,
+      recommendedPrice: finalRecommended,
       pricingFactors,
       discountBoundaries,
       minimumDealReminder,
@@ -219,10 +248,7 @@ export class DataPricingAssistant {
   }
 
   getCostBreakdown() {
-    if (!this.costInput) {
-      throw new Error('请先设置成本数据');
-    }
-    return getCostFactors(this.costInput);
+    return getCostFactors(this.getSafeCost());
   }
 
   getValueIndicators(): string[] {

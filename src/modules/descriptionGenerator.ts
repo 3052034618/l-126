@@ -31,37 +31,60 @@ function generateTextDescription(result: PricingResult, includeDetails: boolean)
   lines.push('');
   lines.push(`建议价格区间: ${formatMoney(result.suggestedPriceRange.min)} - ${formatMoney(result.suggestedPriceRange.max)}`);
   lines.push(`推荐定价: ${formatMoney(result.recommendedPrice)}`);
+  lines.push(`  (区间均价: ${formatMoney(result.suggestedPriceRange.avg)}，中位价: ${formatMoney(result.suggestedPriceRange.median)})`);
   lines.push('');
 
+  const safeScore = isFinite(result.productProfileScore) ? result.productProfileScore : 0;
   lines.push('--- 产品价值评估 ---');
-  lines.push(`产品画像评分: ${result.productProfileScore.toFixed(1)}/100`);
+  lines.push(`产品画像评分: ${safeScore.toFixed(1)}/100`);
   lines.push('');
 
   if (includeDetails) {
     lines.push('--- 定价影响因素 ---');
     result.pricingFactors.slice(0, 5).forEach((factor, index) => {
-      lines.push(`${index + 1}. ${factor.name}: 影响度${factor.impact}分 - ${factor.description}`);
+      const safeImpact = isFinite(factor.impact) ? factor.impact : 0;
+      lines.push(`${index + 1}. ${factor.name}: 影响度${safeImpact}分 - ${factor.description}`);
     });
     lines.push('');
 
     lines.push('--- 授权方式报价 ---');
     result.authorizationPrices.forEach((auth) => {
-      lines.push(`  ${getAuthTypeName(auth.type)}: ${formatMoney(auth.price)} - ${auth.description}`);
+      const typeName = getAuthTypeName(auth.type);
+      const priceText = formatMoney(auth.price);
+      const discountTag = auth.discount && auth.discount > 0 ? `（含${auth.discount}%长期折扣）` : '';
+      lines.push(`  ${typeName}: ${priceText}${discountTag} - ${auth.description}`);
     });
     lines.push('');
 
     lines.push('--- 折扣政策 ---');
     result.discountBoundaries.forEach((boundary) => {
-      if (boundary.level !== 'standard') {
-        lines.push(`  ${getDiscountLevelName(boundary.level)}: ${(boundary.discountRate * 100).toFixed(0)}%折扣，最终价${formatMoney(boundary.finalPrice)}`);
+      const levelName = getDiscountLevelName(boundary.level);
+      const finalText = formatMoney(boundary.finalPrice);
+      if (boundary.level === 'standard') {
+        lines.push(`  ${levelName}: ${finalText}（标准定价，无特殊优惠）`);
+      } else {
+        const pct = Math.max(0, boundary.discountRate || 0) * 100;
+        if (pct < 0.5) {
+          lines.push(`  ${levelName}: ${finalText}（${boundary.conditions[0]}，需审批）`);
+        } else {
+          lines.push(`  ${levelName}: 享${pct.toFixed(0)}%优惠，最终价${finalText}`);
+        }
+        if (boundary.conditions.length > 1) {
+          lines.push(`    适用条件: ${boundary.conditions.join('；')}`);
+        }
       }
     });
     lines.push('');
 
     lines.push('--- 最低成交提醒 ---');
-    lines.push(`最低价格: ${formatMoney(result.minimumDealReminder.minimumPrice)}`);
+    const minDealPrice = result.minimumDealReminder.minimumPrice;
+    lines.push(`最低价格: ${minDealPrice > 0 ? formatMoney(minDealPrice) : '暂无（成本信息缺失，需人工核定）'}`);
     lines.push(`风险等级: ${getRiskLevelText(result.minimumDealReminder.riskLevel)}`);
     lines.push(`提醒: ${result.minimumDealReminder.warningMessage}`);
+    const ratio = result.minimumDealReminder.costCoverageRatio;
+    if (isFinite(ratio) && ratio > 0) {
+      lines.push(`成本覆盖倍率: ${ratio.toFixed(2)}x`);
+    }
   }
 
   if (result.missingSensitiveItems.length > 0) {
@@ -299,7 +322,8 @@ export function detectMissingSensitiveItems(
 }
 
 function formatMoney(value: number): string {
-  return `¥${value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const safe = isFinite(value) && !isNaN(value) ? Math.max(0, value) : 0;
+  return `¥${safe.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function getAuthTypeName(type: string): string {
