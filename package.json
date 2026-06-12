@@ -1,0 +1,28 @@
+{
+  "name": "data-pricing-assistant",
+  "version": "1.0.0",
+  "description": "数据要素定价辅助类库，为数据交易平台提供产品定价参考",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "test": "node --test dist/",
+    "example": "ts-node examples/basic-usage.ts"
+  },
+  "keywords": [
+    "data-pricing",
+    "data-market",
+    "pricing-assistant",
+    "data-product"
+  ],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "typescript": "^5.0.0",
+    "ts-node": "^10.9.0"
+  }
+}
